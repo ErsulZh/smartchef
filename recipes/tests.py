@@ -162,3 +162,35 @@ class EditorProposalTests(TestCase):
         self.assertNotIn(PENDING, self.client.session)
         self.saved.refresh_from_db()
         self.assertEqual(self.saved.recipe, self.original)
+
+    @patch("recipes.editor.propose_edit", side_effect=TimeoutError("provider timeout"))
+    def test_provider_error_keeps_recipe_and_creates_no_pending(self, propose):
+        response = self.client.post(self.url, {"instruction": "Adapt the oven method for a pan"})
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn(PENDING, self.client.session)
+        self.saved.refresh_from_db()
+        self.assertEqual(self.saved.recipe, self.original)
+
+    def accept_pending(self):
+        pending_token = self.create_pending()
+        response = self.client.post(self.url, {"action": "accept", "token": pending_token})
+        self.assertEqual(response.status_code, 302)
+        return self.client.session[UNDO]["token"]
+
+    def test_undo_restores_exact_snapshot_once(self):
+        undo_token = self.accept_pending()
+        accepted = SavedRecipe.objects.get(pk=self.saved.pk).recipe
+        response = self.client.post(self.url, {"action": "undo", "token": undo_token})
+        self.assertEqual(response.status_code, 302)
+        self.saved.refresh_from_db()
+        self.assertEqual(self.saved.recipe, self.original)
+        self.assertNotEqual(accepted, self.original)
+        self.assertNotIn(UNDO, self.client.session)
+        self.assertEqual(self.client.post(self.url, {"action": "undo", "token": undo_token}).status_code, 409)
+
+    def test_stale_undo_never_overwrites_newer_recipe(self):
+        undo_token = self.accept_pending()
+        SavedRecipe.objects.filter(pk=self.saved.pk).update(recipe="external update")
+        response = self.client.post(self.url, {"action": "undo", "token": undo_token})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(SavedRecipe.objects.get(pk=self.saved.pk).recipe, "external update")
