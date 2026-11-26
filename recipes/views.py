@@ -16,8 +16,9 @@ from .recipe_format import RecipeFormatError, parse_recipe_json, recipe_to_displ
 
 
 logger = logging.getLogger(__name__)
-GEMINI_TIMEOUT_SECONDS = 45
-GEMINI_RETRY_ATTEMPTS = 3
+# Keep the interactive page responsive even when the provider is overloaded.
+GEMINI_TIMEOUT_SECONDS = 20
+GEMINI_RETRY_ATTEMPTS = 2
 
 
 def log_gemini_failure(error, api_key=""):
@@ -53,7 +54,7 @@ TEXT = {
         "invalid_minutes": "Дайындау уақытын дұрыс таңдаңыз.",
         "missing_key": ".env файлын GEMINI_API_KEY мәнімен толтырыңыз.",
         "api_error": "Рецептті алу мүмкін болмады. Кейінірек қайталап көріңіз.",
-        "api_timeout": "Gemini API 45 секунд ішінде жауап бермеді. Интернетті немесе кейінірек қайталап көріңіз.",
+        "api_timeout": "Gemini API 20 секунд ішінде жауап бермеді. Интернетті немесе кейінірек қайталап көріңіз.",
         "api_busy": "Gemini қазір тым бос емес. Бірнеше секундтан кейін қайталап көріңіз.",
         "empty_recipe": "Gemini рецепт қайтармады. Кейінірек қайталап көріңіз.",
         "invalid_format": "Gemini рецепт пішімін дұрыс қайтармады. Кейінірек қайталап көріңіз.",
@@ -64,7 +65,7 @@ TEXT = {
         "invalid_minutes": "Выберите корректное время приготовления.",
         "missing_key": "Заполните GEMINI_API_KEY в файле .env.",
         "api_error": "Не удалось получить рецепт. Попробуйте позже.",
-        "api_timeout": "Gemini API не ответил за 45 секунд. Проверьте интернет или попробуйте позже.",
+        "api_timeout": "Gemini API не ответил за 20 секунд. Проверьте интернет или попробуйте позже.",
         "api_busy": "Gemini временно перегружен. Повторите попытку через несколько секунд.",
         "empty_recipe": "Gemini не вернул рецепт. Попробуйте позже.",
         "invalid_format": "Gemini вернул рецепт в неверном формате. Попробуйте позже.",
