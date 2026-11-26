@@ -53,6 +53,9 @@ textarea { resize: vertical; }
 .saved-card dt { color: #67594f; font-size: .85rem; }.saved-card dd { margin: 4px 0 0; font-weight: 750; }
 .empty-state { text-align: center; }
 .cooking-card { background: #fff; border-radius: 20px; padding: 20px; box-shadow: 0 8px 24px #49352712; }
+.editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.editor-panel { min-height: 100%; }
+.success { color: #184c34; background: #eaf4ed; }
 .cooking-layout { display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr); gap: 16px; }
 .cooking-layout > section { background: #F7F5EF; border-radius: 16px; padding: 18px; }
 .step-player { min-height: 250px; display: grid; align-content: center; gap: 16px; }
@@ -62,4 +65,4 @@ textarea { resize: vertical; }
 .cooking-status { display: flex; justify-content: space-between; gap: 1rem; font-weight: 700; }
 [hidden] { display: none !important; }
 @media (max-width: 959px) { .recipe-form { grid-template-columns: 1fr; } }
-@media (max-width: 500px) { .app-shell { width: min(100% - 20px, 1180px); margin-top: 18px; } .hero { display: block; } .text-link { display: inline-block; margin-top: 10px; } .product-grid, .saved-card dl, .cooking-layout { grid-template-columns: 1fr; } .cooking-status { display: block; } .catalog-panel, .settings-panel, .result-card, .saved-card { padding: 16px; } }
+@media (max-width: 500px) { .app-shell { width: min(100% - 20px, 1180px); margin-top: 18px; } .hero { display: block; } .text-link { display: inline-block; margin-top: 10px; } .product-grid, .saved-card dl, .cooking-layout, .editor-grid { grid-template-columns: 1fr; } .cooking-status { display: block; } .catalog-panel, .settings-panel, .result-card, .saved-card { padding: 16px; } }

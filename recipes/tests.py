@@ -87,3 +87,29 @@ class RecipeFlowTests(TestCase):
 
     def test_t2_daily_quota_error_is_not_retried(self):
         self.assertFalse(is_retryable_ai_error(RuntimeError("Rate limit exceeded: 20 requests per day")))
+
+
+class EditorStepTwoTests(TestCase):
+    def setUp(self):
+        self.original = recipe_to_text({"title": "Omelet", "ingredients": ["egg"], "steps": ["Bake it"]})
+        self.saved = SavedRecipe.objects.create(products="egg", recipe=self.original, language="ru")
+        self.url = reverse("recipes:edit_recipe", args=[self.saved.token]) + "?language=ru"
+
+    def test_editor_shows_request_form_without_changing_recipe(self):
+        response = self.client.get(self.url)
+        self.assertContains(response, "Запрос изменения")
+        self.assertContains(response, "Получить предложение")
+        self.saved.refresh_from_db()
+        self.assertEqual(self.saved.recipe, self.original)
+
+    def test_editor_rejects_short_request_and_never_writes_recipe(self):
+        response = self.client.post(self.url, {"instruction": "ab"})
+        self.assertEqual(response.status_code, 400)
+        self.saved.refresh_from_db()
+        self.assertEqual(self.saved.recipe, self.original)
+
+    def test_editor_accepts_request_without_writing_recipe_in_step_two(self):
+        response = self.client.post(self.url, {"instruction": "Adapt the oven method for a pan"})
+        self.assertContains(response, "Запрос принят")
+        self.saved.refresh_from_db()
+        self.assertEqual(self.saved.recipe, self.original)
