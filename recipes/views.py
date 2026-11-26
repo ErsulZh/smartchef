@@ -1,5 +1,6 @@
 import uuid
 import logging
+import time
 from pathlib import Path
 
 from django.conf import settings
@@ -15,6 +16,8 @@ from .recipe_format import RecipeFormatError, parse_recipe_json, recipe_to_displ
 
 
 logger = logging.getLogger(__name__)
+GEMINI_TIMEOUT_SECONDS = 45
+GEMINI_RETRY_ATTEMPTS = 3
 
 
 def log_gemini_failure(error, api_key=""):
@@ -29,12 +32,29 @@ def log_gemini_failure(error, api_key=""):
         pass
 
 
+def is_retryable_gemini_error(error):
+    message = str(error).lower()
+    return any(marker in message for marker in ("timed out", "timeout", "429", "500", "502", "503", "504", "service_unavailable", "high demand"))
+
+
+def create_gemini_interaction(client, model, prompt):
+    """Retry only temporary Gemini failures; invalid responses are not retried."""
+    for attempt in range(GEMINI_RETRY_ATTEMPTS):
+        try:
+            return client.interactions.create(model=model, input=prompt, timeout=GEMINI_TIMEOUT_SECONDS)
+        except Exception as exc:
+            if not is_retryable_gemini_error(exc) or attempt == GEMINI_RETRY_ATTEMPTS - 1:
+                raise
+            time.sleep(2 ** attempt)
+
+
 TEXT = {
     "kk": {
         "invalid_minutes": "Дайындау уақытын дұрыс таңдаңыз.",
         "missing_key": ".env файлын GEMINI_API_KEY мәнімен толтырыңыз.",
         "api_error": "Рецептті алу мүмкін болмады. Кейінірек қайталап көріңіз.",
-        "api_timeout": "Gemini API 15 секунд ішінде жауап бермеді. Интернетті немесе кейінірек қайталап көріңіз.",
+        "api_timeout": "Gemini API 45 секунд ішінде жауап бермеді. Интернетті немесе кейінірек қайталап көріңіз.",
+        "api_busy": "Gemini қазір тым бос емес. Бірнеше секундтан кейін қайталап көріңіз.",
         "empty_recipe": "Gemini рецепт қайтармады. Кейінірек қайталап көріңіз.",
         "invalid_format": "Gemini рецепт пішімін дұрыс қайтармады. Кейінірек қайталап көріңіз.",
         "vegetarian_yes": "иә",
@@ -44,7 +64,8 @@ TEXT = {
         "invalid_minutes": "Выберите корректное время приготовления.",
         "missing_key": "Заполните GEMINI_API_KEY в файле .env.",
         "api_error": "Не удалось получить рецепт. Попробуйте позже.",
-        "api_timeout": "Gemini API не ответил за 15 секунд. Проверьте интернет или попробуйте позже.",
+        "api_timeout": "Gemini API не ответил за 45 секунд. Проверьте интернет или попробуйте позже.",
+        "api_busy": "Gemini временно перегружен. Повторите попытку через несколько секунд.",
         "empty_recipe": "Gemini не вернул рецепт. Попробуйте позже.",
         "invalid_format": "Gemini вернул рецепт в неверном формате. Попробуйте позже.",
         "vegetarian_yes": "да",
@@ -120,7 +141,7 @@ def index(request):
                         )
                         try:
                             client = genai.Client(api_key=api_key)
-                            interaction = client.interactions.create(model=model, input=prompt, timeout=15)
+                            interaction = create_gemini_interaction(client, model, prompt)
                             raw_recipe = (interaction.output_text or "").strip()
                             if not raw_recipe:
                                 error = TEXT[language]["empty_recipe"]
@@ -139,7 +160,13 @@ def index(request):
                             error = TEXT[language]["invalid_format"]
                         except Exception as exc:
                             log_gemini_failure(exc, api_key)
-                            error = TEXT[language]["api_timeout"] if "timed out" in str(exc).lower() else TEXT[language]["api_error"]
+                            error_text = str(exc).lower()
+                            if "timed out" in error_text or "timeout" in error_text:
+                                error = TEXT[language]["api_timeout"]
+                            elif is_retryable_gemini_error(exc):
+                                error = TEXT[language]["api_busy"]
+                            else:
+                                error = TEXT[language]["api_error"]
 
     return render(request, "recipes/index.html", {
         "language": language, "products": products, "minutes": minutes,

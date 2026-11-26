@@ -1,10 +1,12 @@
 import json
+from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 from .recipe_format import RECIPE_PREFIX, RecipeFormatError, parse_recipe_json, recipe_to_display_text, recipe_to_text
 from .models import SavedRecipe
+from .views import create_gemini_interaction
 
 
 class RecipeFormatTests(SimpleTestCase):
@@ -72,3 +74,11 @@ class RecipeFlowTests(TestCase):
         session.save()
         response = self.client.get(reverse("recipes:cooking"))
         self.assertNotContains(response, "</script><script>alert(1)</script>")
+
+    @patch("recipes.views.time.sleep")
+    def test_t2_transient_gemini_error_is_retried(self, sleep):
+        client = Mock()
+        client.interactions.create.side_effect = [RuntimeError("503 service_unavailable"), "recipe"]
+        self.assertEqual(create_gemini_interaction(client, "model", "prompt"), "recipe")
+        self.assertEqual(client.interactions.create.call_count, 2)
+        sleep.assert_called_once_with(1)
