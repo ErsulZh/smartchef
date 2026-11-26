@@ -7,7 +7,7 @@ from django.urls import reverse
 from .recipe_format import RECIPE_PREFIX, RecipeFormatError, parse_recipe_json, recipe_to_display_text, recipe_to_text
 from .models import SavedRecipe
 from .views import create_openrouter_completion, is_retryable_ai_error
-from .editor import PENDING
+from .editor import PENDING, UNDO
 
 
 class RecipeFormatTests(SimpleTestCase):
@@ -118,6 +118,42 @@ class EditorProposalTests(TestCase):
         self.assertIn(PENDING, self.client.session)
         self.saved.refresh_from_db()
         self.assertEqual(self.saved.recipe, self.original)
+
+    def create_pending(self):
+        candidate = json.dumps({"title": "Pan omelet", "ingredients": ["egg"], "steps": ["Cook in a pan"]})
+        with patch("recipes.editor.propose_edit", return_value=candidate):
+            self.client.post(self.url, {"instruction": "Adapt the oven method for a pan"})
+        return self.client.session[PENDING]["token"]
+
+    def test_accept_uses_server_pending_and_ignores_forged_recipe(self):
+        token = self.create_pending()
+        response = self.client.post(self.url, {"action": "accept", "token": token, "recipe": "FORGED"})
+        self.assertEqual(response.status_code, 302)
+        self.saved.refresh_from_db()
+        self.assertNotEqual(self.saved.recipe, self.original)
+        self.assertIn("Pan omelet", self.saved.recipe)
+        self.assertNotIn(PENDING, self.client.session)
+        self.assertIn(UNDO, self.client.session)
+
+    def test_reject_removes_pending_and_keeps_original(self):
+        token = self.create_pending()
+        response = self.client.post(self.url, {"action": "reject", "token": token})
+        self.assertEqual(response.status_code, 302)
+        self.saved.refresh_from_db()
+        self.assertEqual(self.saved.recipe, self.original)
+        self.assertNotIn(PENDING, self.client.session)
+
+    def test_double_or_stale_accept_cannot_overwrite_recipe(self):
+        token = self.create_pending()
+        self.client.post(self.url, {"action": "accept", "token": token})
+        accepted = SavedRecipe.objects.get(pk=self.saved.pk).recipe
+        self.assertEqual(self.client.post(self.url, {"action": "accept", "token": token}).status_code, 409)
+        SavedRecipe.objects.filter(pk=self.saved.pk).update(recipe=self.original)
+        stale_token = self.create_pending()
+        SavedRecipe.objects.filter(pk=self.saved.pk).update(recipe="external update")
+        self.assertEqual(self.client.post(self.url, {"action": "accept", "token": stale_token}).status_code, 409)
+        self.assertEqual(SavedRecipe.objects.get(pk=self.saved.pk).recipe, "external update")
+        self.assertIn("Pan omelet", accepted)
 
     @patch("recipes.editor.propose_edit", return_value='{"title":"x","ingredients":[],"steps":[]}')
     def test_invalid_candidate_does_not_create_pending_or_write_recipe(self, propose):
