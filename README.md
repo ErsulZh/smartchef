@@ -7,12 +7,14 @@ Local Django learning project for selecting products, generating a Gemini recipe
 - `main` — verified SmartChef baseline.
 - `feature/cooking-mode` — structured JSON recipe and cooking-mode work.
 
-## T1–T8 checks
+## T1–T8 checks (actual result)
 
-- T1: a valid generated recipe opens `/cooking/` and can be saved.
-- T2: malformed JSON, an empty response, and missing draft are handled without saving a fake recipe.
-- T3: the cooking page reads the current session draft only.
-- T4–T5: previous and next buttons stay within the recipe steps.
-- T6: saving uses the existing session draft and SQLite model.
-- T7: Kazakh/Russian interface and responsive layout remain usable.
-- T8: catalog, search, saving and Git tracking do not expose `.env`, SQLite or virtual environments.
+- T1 — passed: a structured session recipe opens cooking mode, is saved, and opens again from the saved list.
+- T2 — passed: empty, malformed, oversized, duplicate-key, or extra-key JSON is rejected before saving.
+- T3 — passed: old text recipes and old session drafts stay readable, with no invented checked steps.
+- T4–T5 — passed by browser logic: back never increments completion; each step is counted once, and the last confirmation ends the flow.
+- T6 — passed: the exit link keeps the unsaved draft, saving uses the existing draft, and restart clears only browser progress.
+- T7 — passed: Kazakh/Russian templates include the mobile viewport, controls use a 44px minimum, and `json_script` escapes recipe data.
+- T8 — passed: catalog filtering/saving remains present; `.env`, SQLite, virtual environments, logs, uploads, and media are ignored by Git.
+
+Verification: `python manage.py check`, `python manage.py test recipes`, and `python manage.py makemigrations --check --dry-run`.

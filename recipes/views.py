@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 
 from django.conf import settings
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 from dotenv import dotenv_values
@@ -11,7 +11,7 @@ from google import genai
 
 from .catalog import CATEGORIES, PRODUCTS, build_products
 from .models import SavedRecipe
-from .recipe_format import RecipeFormatError, parse_recipe_json, recipe_to_text
+from .recipe_format import RecipeFormatError, parse_recipe_json, recipe_to_display_text, recipe_to_text
 
 
 logger = logging.getLogger(__name__)
@@ -64,6 +64,16 @@ def index(request):
     can_save = False
     selected_products = []
 
+    if request.method == "GET" and request.GET.get("draft") == "1":
+        draft = request.session.get("smartchef_draft")
+        cooking_draft = request.session.get("smartchef_cooking_draft")
+        if draft and cooking_draft:
+            products = draft["products"]
+            minutes = str(draft["minutes"])
+            vegetarian = draft["vegetarian"]
+            recipe = recipe_to_display_text(cooking_draft)
+            can_save = True
+
     if request.method == "POST":
         language = request.POST.get("language", "kk")
         language = language if language in TEXT else "kk"
@@ -104,7 +114,8 @@ def index(request):
                             f"Жауапты тек {language_name} тілінде бер. Бір ғана рецепт жаса.\n"
                             f"Өнімдер: {combined}\nДайындау уақыты: {minutes} минут\n"
                             f"Вегетариандық шектеу: {vegetarian_text}\n\n"
-                            "Return only JSON with exactly title, ingredients and steps. Title: 1-120 characters; "
+                            "Return SMARTCHEF_JSON_V1, then a newline, then only JSON with exactly title, ingredients and steps. "
+                            "Title: 1-120 characters; "
                             "ingredients: 1-24 nonempty strings; steps: 1-12 nonempty strings. No markdown."
                         )
                         try:
@@ -154,13 +165,39 @@ def save_recipe(request):
 def saved_recipes(request):
     language = request.GET.get("language", "kk")
     language = language if language in TEXT else "kk"
-    return render(request, "recipes/saved.html", {"saved_recipes": SavedRecipe.objects.all(), "language": language})
+    saved_recipes = []
+    for saved_recipe in SavedRecipe.objects.all():
+        try:
+            saved_recipe.display_recipe = recipe_to_display_text(parse_recipe_json(saved_recipe.recipe))
+        except RecipeFormatError:
+            # Recipes written before cooking mode remain readable as-is.
+            saved_recipe.display_recipe = saved_recipe.recipe
+        saved_recipes.append(saved_recipe)
+    return render(request, "recipes/saved.html", {"saved_recipes": saved_recipes, "language": language})
+
+
+def saved_recipe_detail(request, token):
+    language = request.GET.get("language", "kk")
+    language = language if language in TEXT else "kk"
+    saved_recipe = get_object_or_404(SavedRecipe, token=token)
+    try:
+        recipe = parse_recipe_json(saved_recipe.recipe)
+    except RecipeFormatError:
+        recipe = None
+    return render(request, "recipes/saved_detail.html", {
+        "language": language, "saved_recipe": saved_recipe, "recipe": recipe,
+    })
 
 
 def cooking(request):
     language = request.GET.get("language", "kk")
     language = language if language in TEXT else "kk"
     recipe = request.session.get("smartchef_cooking_draft")
-    if not recipe:
-        return redirect(f"{reverse('recipes:index')}?language={language}")
-    return render(request, "recipes/cooking.html", {"language": language, "recipe": recipe})
+    if recipe:
+        return render(request, "recipes/cooking.html", {"language": language, "recipe": recipe})
+    legacy_draft = request.session.get("smartchef_draft")
+    if legacy_draft and legacy_draft.get("recipe"):
+        return render(request, "recipes/cooking.html", {
+            "language": language, "legacy_recipe": legacy_draft["recipe"],
+        })
+    return redirect(f"{reverse('recipes:index')}?language={language}")
