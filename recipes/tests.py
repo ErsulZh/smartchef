@@ -7,6 +7,7 @@ from django.urls import reverse
 from .recipe_format import RECIPE_PREFIX, RecipeFormatError, parse_recipe_json, recipe_to_display_text, recipe_to_text
 from .models import SavedRecipe
 from .views import create_openrouter_completion, is_retryable_ai_error
+from .editor import PENDING
 
 
 class RecipeFormatTests(SimpleTestCase):
@@ -89,7 +90,7 @@ class RecipeFlowTests(TestCase):
         self.assertFalse(is_retryable_ai_error(RuntimeError("Rate limit exceeded: 20 requests per day")))
 
 
-class EditorStepTwoTests(TestCase):
+class EditorProposalTests(TestCase):
     def setUp(self):
         self.original = recipe_to_text({"title": "Omelet", "ingredients": ["egg"], "steps": ["Bake it"]})
         self.saved = SavedRecipe.objects.create(products="egg", recipe=self.original, language="ru")
@@ -108,8 +109,20 @@ class EditorStepTwoTests(TestCase):
         self.saved.refresh_from_db()
         self.assertEqual(self.saved.recipe, self.original)
 
-    def test_editor_accepts_request_without_writing_recipe_in_step_two(self):
+    @patch("recipes.editor.propose_edit")
+    def test_valid_proposal_is_pending_and_never_writes_recipe(self, propose):
+        propose.return_value = json.dumps({"title": "Pan omelet", "ingredients": ["egg"], "steps": ["Cook in a pan"]})
+        response = self.client.post(self.url, {"instruction": "Adapt the oven method for a pan"}, follow=True)
+        self.assertContains(response, "Предложение ещё не сохранено")
+        self.assertContains(response, "Pan omelet")
+        self.assertIn(PENDING, self.client.session)
+        self.saved.refresh_from_db()
+        self.assertEqual(self.saved.recipe, self.original)
+
+    @patch("recipes.editor.propose_edit", return_value='{"title":"x","ingredients":[],"steps":[]}')
+    def test_invalid_candidate_does_not_create_pending_or_write_recipe(self, propose):
         response = self.client.post(self.url, {"instruction": "Adapt the oven method for a pan"})
-        self.assertContains(response, "Запрос принят")
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn(PENDING, self.client.session)
         self.saved.refresh_from_db()
         self.assertEqual(self.saved.recipe, self.original)
