@@ -35,7 +35,14 @@ def log_gemini_failure(error, api_key=""):
 
 def is_retryable_gemini_error(error):
     message = str(error).lower()
+    if is_gemini_quota_error(error):
+        return False
     return any(marker in message for marker in ("timed out", "timeout", "429", "500", "502", "503", "504", "service_unavailable", "high demand"))
+
+
+def is_gemini_quota_error(error):
+    message = str(error).lower()
+    return "rate limit exceeded" in message or "requests per day" in message or "resource_exhausted" in message
 
 
 def create_gemini_interaction(client, model, prompt):
@@ -56,6 +63,7 @@ TEXT = {
         "api_error": "Рецептті алу мүмкін болмады. Кейінірек қайталап көріңіз.",
         "api_timeout": "Gemini API 20 секунд ішінде жауап бермеді. Интернетті немесе кейінірек қайталап көріңіз.",
         "api_busy": "Gemini қазір тым бос емес. Бірнеше секундтан кейін қайталап көріңіз.",
+        "api_quota": "Gemini тегін күндік лимиті таусылды. Лимит жаңарғаннан кейін қайталап көріңіз немесе AI Studio ішінде ақылы тарифті қосыңыз.",
         "empty_recipe": "Gemini рецепт қайтармады. Кейінірек қайталап көріңіз.",
         "invalid_format": "Gemini рецепт пішімін дұрыс қайтармады. Кейінірек қайталап көріңіз.",
         "vegetarian_yes": "иә",
@@ -67,6 +75,7 @@ TEXT = {
         "api_error": "Не удалось получить рецепт. Попробуйте позже.",
         "api_timeout": "Gemini API не ответил за 20 секунд. Проверьте интернет или попробуйте позже.",
         "api_busy": "Gemini временно перегружен. Повторите попытку через несколько секунд.",
+        "api_quota": "Исчерпан дневной бесплатный лимит Gemini. Повторите после обновления лимита или подключите платный тариф в AI Studio.",
         "empty_recipe": "Gemini не вернул рецепт. Попробуйте позже.",
         "invalid_format": "Gemini вернул рецепт в неверном формате. Попробуйте позже.",
         "vegetarian_yes": "да",
@@ -162,7 +171,9 @@ def index(request):
                         except Exception as exc:
                             log_gemini_failure(exc, api_key)
                             error_text = str(exc).lower()
-                            if "timed out" in error_text or "timeout" in error_text:
+                            if is_gemini_quota_error(exc):
+                                error = TEXT[language]["api_quota"]
+                            elif "timed out" in error_text or "timeout" in error_text:
                                 error = TEXT[language]["api_timeout"]
                             elif is_retryable_gemini_error(exc):
                                 error = TEXT[language]["api_busy"]
