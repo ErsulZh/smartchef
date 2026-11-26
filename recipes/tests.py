@@ -6,7 +6,7 @@ from django.urls import reverse
 
 from .recipe_format import RECIPE_PREFIX, RecipeFormatError, parse_recipe_json, recipe_to_display_text, recipe_to_text
 from .models import SavedRecipe
-from .views import create_gemini_interaction, is_retryable_gemini_error
+from .views import create_openrouter_completion, is_retryable_ai_error
 
 
 class RecipeFormatTests(SimpleTestCase):
@@ -76,12 +76,14 @@ class RecipeFlowTests(TestCase):
         self.assertNotContains(response, "</script><script>alert(1)</script>")
 
     @patch("recipes.views.time.sleep")
-    def test_t2_transient_gemini_error_is_retried(self, sleep):
-        client = Mock()
-        client.interactions.create.side_effect = [RuntimeError("503 service_unavailable"), "recipe"]
-        self.assertEqual(create_gemini_interaction(client, "model", "prompt"), "recipe")
-        self.assertEqual(client.interactions.create.call_count, 2)
+    @patch("recipes.views.requests.post")
+    def test_t2_transient_ai_error_is_retried(self, post, sleep):
+        response = Mock()
+        response.json.return_value = {"choices": [{"message": {"content": "recipe"}}]}
+        post.side_effect = [RuntimeError("503 service_unavailable"), response]
+        self.assertEqual(create_openrouter_completion("key", "model", "prompt"), "recipe")
+        self.assertEqual(post.call_count, 2)
         sleep.assert_called_once_with(1)
 
     def test_t2_daily_quota_error_is_not_retried(self):
-        self.assertFalse(is_retryable_gemini_error(RuntimeError("Rate limit exceeded: 20 requests per day")))
+        self.assertFalse(is_retryable_ai_error(RuntimeError("Rate limit exceeded: 20 requests per day")))

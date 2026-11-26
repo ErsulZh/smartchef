@@ -3,12 +3,13 @@ import logging
 import time
 from pathlib import Path
 
+import requests
+
 from django.conf import settings
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 from dotenv import dotenv_values
-from google import genai
 
 from .catalog import CATEGORIES, PRODUCTS, build_products
 from .models import SavedRecipe
@@ -17,15 +18,16 @@ from .recipe_format import RecipeFormatError, parse_recipe_json, recipe_to_displ
 
 logger = logging.getLogger(__name__)
 # Keep the interactive page responsive even when the provider is overloaded.
-GEMINI_TIMEOUT_SECONDS = 20
-GEMINI_RETRY_ATTEMPTS = 2
+AI_TIMEOUT_SECONDS = 20
+AI_RETRY_ATTEMPTS = 2
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
-def log_gemini_failure(error, api_key=""):
+def log_ai_failure(error, api_key=""):
     """Store a short, redacted local diagnostic for the development server."""
     message = str(error).replace(api_key, "<redacted>").replace("\n", " ")[:500]
     line = f"{type(error).__name__}: {message}\n"
-    logger.error("Gemini request failed: %s", line.strip())
+    logger.error("AI request failed: %s", line.strip())
     try:
         with (Path(settings.BASE_DIR) / "smartchef_debug.log").open("a", encoding="utf-8") as log_file:
             log_file.write(line)
@@ -33,25 +35,35 @@ def log_gemini_failure(error, api_key=""):
         pass
 
 
-def is_retryable_gemini_error(error):
+def is_retryable_ai_error(error):
     message = str(error).lower()
-    if is_gemini_quota_error(error):
+    if is_ai_quota_error(error):
         return False
     return any(marker in message for marker in ("timed out", "timeout", "429", "500", "502", "503", "504", "service_unavailable", "high demand"))
 
 
-def is_gemini_quota_error(error):
+def is_ai_quota_error(error):
     message = str(error).lower()
     return "rate limit exceeded" in message or "requests per day" in message or "resource_exhausted" in message
 
 
-def create_gemini_interaction(client, model, prompt):
-    """Retry only temporary Gemini failures; invalid responses are not retried."""
-    for attempt in range(GEMINI_RETRY_ATTEMPTS):
+def create_openrouter_completion(api_key, model, prompt):
+    """Request a recipe from OpenRouter with a bounded retry for temporary failures."""
+    for attempt in range(AI_RETRY_ATTEMPTS):
         try:
-            return client.interactions.create(model=model, input=prompt, timeout=GEMINI_TIMEOUT_SECONDS)
+            response = requests.post(
+                OPENROUTER_URL,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.2},
+                timeout=AI_TIMEOUT_SECONDS,
+            )
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+            if not isinstance(content, str):
+                raise ValueError("OpenRouter returned no text content.")
+            return content
         except Exception as exc:
-            if not is_retryable_gemini_error(exc) or attempt == GEMINI_RETRY_ATTEMPTS - 1:
+            if not is_retryable_ai_error(exc) or attempt == AI_RETRY_ATTEMPTS - 1:
                 raise
             time.sleep(2 ** attempt)
 
@@ -59,25 +71,25 @@ def create_gemini_interaction(client, model, prompt):
 TEXT = {
     "kk": {
         "invalid_minutes": "Дайындау уақытын дұрыс таңдаңыз.",
-        "missing_key": ".env файлын GEMINI_API_KEY мәнімен толтырыңыз.",
-        "api_error": "Рецептті алу мүмкін болмады. Кейінірек қайталап көріңіз.",
-        "api_timeout": "Gemini API 20 секунд ішінде жауап бермеді. Интернетті немесе кейінірек қайталап көріңіз.",
-        "api_busy": "Gemini қазір тым бос емес. Бірнеше секундтан кейін қайталап көріңіз.",
-        "api_quota": "Gemini тегін күндік лимиті таусылды. Лимит жаңарғаннан кейін қайталап көріңіз немесе AI Studio ішінде ақылы тарифті қосыңыз.",
-        "empty_recipe": "Gemini рецепт қайтармады. Кейінірек қайталап көріңіз.",
-        "invalid_format": "Gemini рецепт пішімін дұрыс қайтармады. Кейінірек қайталап көріңіз.",
+        "missing_key": ".env файлын OPENROUTER_API_KEY мәнімен толтырыңыз.",
+        "api_error": "AI сервисінен рецепт алу мүмкін болмады. Кейінірек қайталап көріңіз.",
+        "api_timeout": "AI сервисі 20 секунд ішінде жауап бермеді. Интернетті немесе кейінірек қайталап көріңіз.",
+        "api_busy": "AI сервисі уақытша бос емес. Бірнеше секундтан кейін қайталап көріңіз.",
+        "api_quota": "AI сервисінің лимиті таусылды. Лимит жаңарғаннан кейін қайталап көріңіз.",
+        "empty_recipe": "AI сервисі рецепт қайтармады. Кейінірек қайталап көріңіз.",
+        "invalid_format": "AI сервисі рецепт пішімін дұрыс қайтармады. Кейінірек қайталап көріңіз.",
         "vegetarian_yes": "иә",
         "vegetarian_no": "жоқ",
     },
     "ru": {
         "invalid_minutes": "Выберите корректное время приготовления.",
-        "missing_key": "Заполните GEMINI_API_KEY в файле .env.",
-        "api_error": "Не удалось получить рецепт. Попробуйте позже.",
-        "api_timeout": "Gemini API не ответил за 20 секунд. Проверьте интернет или попробуйте позже.",
-        "api_busy": "Gemini временно перегружен. Повторите попытку через несколько секунд.",
-        "api_quota": "Исчерпан дневной бесплатный лимит Gemini. Повторите после обновления лимита или подключите платный тариф в AI Studio.",
-        "empty_recipe": "Gemini не вернул рецепт. Попробуйте позже.",
-        "invalid_format": "Gemini вернул рецепт в неверном формате. Попробуйте позже.",
+        "missing_key": "Заполните OPENROUTER_API_KEY в файле .env.",
+        "api_error": "Не удалось получить рецепт от AI-сервиса. Попробуйте позже.",
+        "api_timeout": "AI-сервис не ответил за 20 секунд. Проверьте интернет или попробуйте позже.",
+        "api_busy": "AI-сервис временно перегружен. Повторите попытку через несколько секунд.",
+        "api_quota": "Исчерпан лимит AI-сервиса. Повторите после обновления лимита.",
+        "empty_recipe": "AI-сервис не вернул рецепт. Попробуйте позже.",
+        "invalid_format": "AI-сервис вернул рецепт в неверном формате. Попробуйте позже.",
         "vegetarian_yes": "да",
         "vegetarian_no": "нет",
     },
@@ -134,8 +146,8 @@ def index(request):
                     error = str(exc)
                 else:
                     config = dotenv_values(settings.BASE_DIR / ".env")
-                    api_key = (config.get("GEMINI_API_KEY") or "").strip()
-                    model = (config.get("GEMINI_MODEL") or "").strip() or "gemini-3.8-flash"
+                    api_key = (config.get("OPENROUTER_API_KEY") or "").strip()
+                    model = (config.get("OPENROUTER_MODEL") or "").strip() or "openrouter/free"
                     if not api_key or api_key == "PASTE_YOUR_KEY_HERE":
                         error = TEXT[language]["missing_key"]
                     else:
@@ -145,14 +157,12 @@ def index(request):
                             f"Жауапты тек {language_name} тілінде бер. Бір ғана рецепт жаса.\n"
                             f"Өнімдер: {combined}\nДайындау уақыты: {minutes} минут\n"
                             f"Вегетариандық шектеу: {vegetarian_text}\n\n"
-                            "Return SMARTCHEF_JSON_V1, then a newline, then only JSON with exactly title, ingredients and steps. "
+                            "Return only JSON with exactly title, ingredients and steps. "
                             "Title: 1-120 characters; "
                             "ingredients: 1-24 nonempty strings; steps: 1-12 nonempty strings. No markdown."
                         )
                         try:
-                            client = genai.Client(api_key=api_key)
-                            interaction = create_gemini_interaction(client, model, prompt)
-                            raw_recipe = (interaction.output_text or "").strip()
+                            raw_recipe = create_openrouter_completion(api_key, model, prompt).strip()
                             if not raw_recipe:
                                 error = TEXT[language]["empty_recipe"]
                             else:
@@ -165,17 +175,17 @@ def index(request):
                                 request.session["smartchef_cooking_draft"] = structured_recipe
                                 return redirect(f"{reverse('recipes:cooking')}?language={language}")
                         except RecipeFormatError as exc:
-                            logger.info("Gemini response format rejected: %s", exc)
-                            log_gemini_failure(exc)
+                            logger.info("AI response format rejected: %s", exc)
+                            log_ai_failure(exc)
                             error = TEXT[language]["invalid_format"]
                         except Exception as exc:
-                            log_gemini_failure(exc, api_key)
+                            log_ai_failure(exc, api_key)
                             error_text = str(exc).lower()
-                            if is_gemini_quota_error(exc):
+                            if is_ai_quota_error(exc):
                                 error = TEXT[language]["api_quota"]
                             elif "timed out" in error_text or "timeout" in error_text:
                                 error = TEXT[language]["api_timeout"]
-                            elif is_retryable_gemini_error(exc):
+                            elif is_retryable_ai_error(exc):
                                 error = TEXT[language]["api_busy"]
                             else:
                                 error = TEXT[language]["api_error"]

@@ -1,6 +1,10 @@
 # SmartChef
 
-Local Django learning project for selecting products, generating a Gemini recipe, saving it in SQLite, and following a validated recipe step by step.
+Local Django learning project for selecting products, generating a recipe through OpenRouter, saving it in SQLite, and following a validated recipe step by step.
+
+## AI configuration
+
+Copy `.env.example` to `.env`, add an OpenRouter key, and keep the model set to `openrouter/free` for the free router. Never commit `.env`.
 
 ## Branches
 
